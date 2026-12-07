@@ -1,26 +1,43 @@
-GearScout - Auction House upgrade finder for the 1.12 client (OctoWoW)
+GearScout 1.2 - Auction House upgrade finder for the 1.12 client (OctoWoW)
 
 INSTALL
-  Put this folder at  World of Warcraft\Interface\AddOns\GearScout
-  (GearScout.toc must be directly inside it). Restart the game.
-  If it shows as out of date, tick "Load out of date AddOns".
+  Launcher: paste https://github.com/SEE114sudo/GearScout
+  Manual:   put this folder at  World of Warcraft\Interface\AddOns\GearScout
+            (GearScout.toc directly inside it). Restart the game.
 
 USE
   - Hover gear in bags, vendors, loot, the AH or quest rewards: a GearScout
-    line shows the upgrade (green), downgrade (red) or "can't use".
-  - Open the AH and click "Scan AH" for a list of upgrades you can buy.
+    line shows upgrade (green), downgrade (red) or "can't use", plus a blue
+    line for each alt it would be an upgrade for.
+  - Open the AH (Blizzard, Aegis or aux) and click "Scan AH".
+  - "For: you" button cycles the scan target through your alts.
   - /gsc help  for all commands.
 
-OFFLINE TESTS (optional, needs any Lua 5.0+ interpreter)
+ALTS
+  Log in once on each alt with GearScout enabled. It remembers that
+  character's level, class, stat weights and equipped gear. Only alts on the
+  same realm and faction are offered. Stat weights for an alt are changed
+  while logged in on that alt.
+
+NETWORK SAFETY
+  - One AH search at a time, at least 3 seconds apart  (/gsc delay 5  to slow down)
+  - Pauses while your latency is above 600ms           (/gsc maxping 400)
+  - If another addon searches mid-scan, GearScout waits and asks again.
+
+REPORTING A PROBLEM
+  1. /console scriptErrors 1      (Lua errors pop up on screen)
+  2. /gsc debug                   (turns on the debug log)
+  3. Reproduce the problem. To report wrong scores, hover the item and
+     type /gsc dump  (saves its tooltip text).
+  4. /reload  or log out normally - this is when WoW writes saved files.
+     A disconnect may not save them, so /reload right before you expect trouble.
+  5. Send these files:
+       WTF\Account\<ACCOUNT>\SavedVariables\GearScout.lua
+           (debug log, tooltip dumps, character snapshots)
+       WTF\Account\<ACCOUNT>\<Realm>\<Character>\SavedVariables\GearScout.lua
+           (that character's settings and weights)
+     plus a screenshot of any error popup and your list of addons and mods.
+
+OFFLINE TESTS (optional, any Lua 5.0 or 5.1)
   cd GearScout
   lua tests/run_tests.lua
-  The game ignores the tests folder; it isn't listed in the .toc.
-
-IN-GAME TEST CHECKLIST
-  1. /console scriptErrors 1   (shows Lua errors as popups) then /reload
-  2. /gsc  -> window opens.  /gsc weights -> your class weights print.
-  3. Hover a piece of gear in your bags -> GearScout line appears.
-  4. Swap that item on, hover the old one -> numbers flip.
-  5. Open the AH, click Scan AH -> status counts pages, list fills.
-  6. Click a row (Browse tab open) -> AH searches that item.
-  7. Close the AH mid-scan -> "Scan stopped" in the window.

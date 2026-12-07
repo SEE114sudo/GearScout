@@ -1,7 +1,8 @@
 ## Interface: 11200
 ## Title: GearScout
-## Notes: Scans the Auction House for upgrades to your equipped gear.
-## Author: you
-## Version: 1.0
+## Notes: Finds gear upgrades on the Auction House for you and your alts.
+## Author: SEE114sudo
+## Version: 1.2
+## SavedVariables: GearScoutAccount
 ## SavedVariablesPerCharacter: GearScoutDB
 GearScout.lua
