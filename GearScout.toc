@@ -1,0 +1,7 @@
+## Interface: 11200
+## Title: GearScout
+## Notes: Scans the Auction House for upgrades to your equipped gear.
+## Author: you
+## Version: 1.0
+## SavedVariablesPerCharacter: GearScoutDB
+GearScout.lua
