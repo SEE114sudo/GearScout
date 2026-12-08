@@ -1,4 +1,4 @@
-GearScout 1.2 - Auction House upgrade finder for the 1.12 client (OctoWoW)
+GearScout 1.3 - Auction House upgrade finder for the 1.12 client (OctoWoW)
 
 INSTALL
   Launcher: paste https://github.com/SEE114sudo/GearScout
@@ -20,9 +20,14 @@ ALTS
   while logged in on that alt.
 
 NETWORK SAFETY
-  - One AH search at a time, at least 3 seconds apart  (/gsc delay 5  to slow down)
-  - Pauses while your latency is above 600ms           (/gsc maxping 400)
-  - If another addon searches mid-scan, GearScout waits and asks again.
+  - One AH search at a time, at least 5 seconds after ANY addon's search
+      (/gsc delay 8  to slow down)
+  - While another addon (Aegis, aux...) is searching, GearScout waits
+    until the AH has been quiet for 10 seconds   (/gsc yield 15)
+  - Slow server answers make GearScout wait longer (up to +30s);
+    no answer within 5s means it waits at least 20s more
+  - Pauses while latency is above 600ms   (/gsc maxping 400)
+  Tip: don't search in Aegis while a GearScout scan is running.
 
 REPORTING A PROBLEM
   1. /console scriptErrors 1      (Lua errors pop up on screen)

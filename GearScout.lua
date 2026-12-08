@@ -206,6 +206,57 @@ local function PrepTip()
   tip:ClearLines()
 end
 
+-- Fallback when the tooltip's slot line isn't recognised (seen with wands
+-- on OctoWoW): ask the client for the item's slot code, which doesn't
+-- depend on tooltip wording or language.
+local EQUIPLOC = {
+  INVTYPE_HEAD="Head", INVTYPE_NECK="Neck", INVTYPE_SHOULDER="Shoulder",
+  INVTYPE_CHEST="Chest", INVTYPE_ROBE="Chest", INVTYPE_WAIST="Waist",
+  INVTYPE_LEGS="Legs", INVTYPE_FEET="Feet", INVTYPE_WRIST="Wrist",
+  INVTYPE_HAND="Hands", INVTYPE_FINGER="Finger", INVTYPE_TRINKET="Trinket",
+  INVTYPE_CLOAK="Back", INVTYPE_WEAPON="One-Hand", INVTYPE_2HWEAPON="Two-Hand",
+  INVTYPE_WEAPONMAINHAND="Main Hand", INVTYPE_WEAPONOFFHAND="Off Hand",
+  INVTYPE_SHIELD="Off Hand", INVTYPE_HOLDABLE="Held In Off-hand",
+  INVTYPE_RANGED="Ranged", INVTYPE_RANGEDRIGHT="Ranged", INVTYPE_THROWN="Thrown",
+  INVTYPE_RELIC="Relic",
+}
+local SUBTYPE_KIND = {
+  ["Wands"]="Wand", ["Bows"]="Bow", ["Guns"]="Gun", ["Crossbows"]="Crossbow",
+  ["Thrown"]="Thrown", ["Shields"]="Shield", ["Daggers"]="Dagger", ["Staves"]="Staff",
+  ["Polearms"]="Polearm", ["Fist Weapons"]="Fist Weapon",
+  ["One-Handed Axes"]="Axe", ["Two-Handed Axes"]="Axe",
+  ["One-Handed Maces"]="Mace", ["Two-Handed Maces"]="Mace",
+  ["One-Handed Swords"]="Sword", ["Two-Handed Swords"]="Sword",
+  ["Cloth"]="Cloth", ["Leather"]="Leather", ["Mail"]="Mail", ["Plate"]="Plate",
+  ["Librams"]="Libram", ["Idols"]="Idol", ["Totems"]="Totem",
+}
+
+local function FillFromItemInfo(info, link)
+  if info.slotName or not link or not GetItemInfo then return end
+  local _, _, id = string.find(link, "item:(%d+)")
+  if not id then return end
+  -- 1.12 and ClassicAPI return the slot code at different positions, so
+  -- look for the INVTYPE_ value; the sub-type is always two before it.
+  local r = { GetItemInfo(tonumber(id)) }
+  for i = 1, 12 do
+    local v = r[i]
+    if type(v) == "string" and string.find(v, "^INVTYPE_") then
+      info.slotName = EQUIPLOC[v]
+      if not info.kind and i > 2 and type(r[i - 2]) == "string" then
+        info.kind = SUBTYPE_KIND[r[i - 2]]
+      end
+      if v == "INVTYPE_SHIELD" then info.kind = "Shield" end
+      return
+    end
+  end
+end
+
+-- Slot names for the character sheet, used when an equipped item's
+-- tooltip doesn't say.
+local SLOT_FALLBACK = { [1]="Head", [2]="Neck", [3]="Shoulder", [5]="Chest", [6]="Waist",
+  [7]="Legs", [8]="Feet", [9]="Wrist", [10]="Hands", [11]="Finger", [12]="Finger",
+  [13]="Trinket", [14]="Trinket", [15]="Back", [16]="Main Hand", [17]="Off Hand", [18]="Ranged" }
+
 ---------------------------------------------------------------------------
 -- State
 ---------------------------------------------------------------------------
@@ -384,7 +435,9 @@ local function ScoreEquipped()
       PrepTip()
       tip:SetInventoryItem("player", slot)
       local info = ReadTip()
-      gear[slot] = { stats = info.stats, slotName = info.slotName, kind = info.kind, link = link }
+      FillFromItemInfo(info, link)
+      gear[slot] = { stats = info.stats, slotName = info.slotName or SLOT_FALLBACK[slot],
+                     kind = info.kind, link = link }
     end
   end
   equipped = BuildEquipped(gear, db.weights)
@@ -443,12 +496,19 @@ end
 -- Network safety:
 --  * one search at a time: the next page is only requested after the
 --    previous one has answered
---  * at least db.queryDelay seconds between searches (default 3s; the
---    Blizzard Browse button allows much faster), on top of whatever
---    AuctionQueryThrottle.dll or the server enforces
---  * pauses while your latency is above db.maxLatency (default 600ms)
---  * if another addon (Aegis, aux...) sends its own search mid-scan,
---    GearScout throws away the page it was waiting for and asks again later
+--  * at least db.queryDelay seconds (default 5) since the last AH search
+--    by ANY addon, not just GearScout. Don't rely on CanSendAuctionQuery():
+--    AuctionQueryThrottle.dll may make it always say yes.
+--  * yields to other addons: while another addon (Aegis, aux...) is
+--    searching, GearScout sends nothing until the AH has been quiet for
+--    db.yieldTime seconds (default 10)
+--  * adapts to the server: a page that takes over 3s to answer doubles the
+--    extra wait (up to +30s); no answer within 5s means at least +20s.
+--    In the logged disconnect the server went silent for 11s, then two more
+--    searches arrived and the client was dropped.
+--  * pauses while reported latency is above db.maxLatency (default 600ms).
+--    The client's latency number updates slowly, so response time above
+--    is the more reliable signal.
 ---------------------------------------------------------------------------
 local scan = { active = false }
 local seen = {}     -- itemString -> entry
@@ -460,18 +520,28 @@ local SCAN_CLASSES = { 1, 2 } -- auction categories: 1 = Weapon, 2 = Armor
 
 local ourQuery = false   -- true while GearScout itself is calling QueryAuctionItems
 local lastQueryOurs = false
+local lastAnyQueryAt = -1000     -- last search by anyone
+local lastForeignQueryAt = -1000 -- last search by another addon
+local foreignCount = 0
 
 -- Watch every AH search, ours or another addon's.
 local origQuery = QueryAuctionItems
 if origQuery then QueryAuctionItems = function(a1, a2, a3, a4, a5, a6, a7, a8, a9)
+  local now = GetTime()
+  lastAnyQueryAt = now
   lastQueryOurs = ourQuery
-  if not ourQuery and scan.active and scan.waiting then
-    -- someone else searched; the answer won't be our page
-    scan.waiting = false
-    scan.processAt = nil
-    scan.queryPending = true
-    scan.nextAt = GetTime() + (db and db.queryDelay or 3)
-    Log("Another addon searched the AH; will re-request page " .. scan.page)
+  if not ourQuery then
+    lastForeignQueryAt = now
+    if scan.active then
+      foreignCount = foreignCount + 1
+      if scan.waiting then
+        -- the answer that comes back will be theirs, not our page
+        scan.waiting = false
+        scan.processAt = nil
+        scan.queryPending = true
+      end
+      Log("Another addon searched the AH (#" .. foreignCount .. "); GearScout waits for it to go quiet")
+    end
   end
   return origQuery(a1, a2, a3, a4, a5, a6, a7, a8, a9)
 end end
@@ -493,14 +563,16 @@ local function StartScan()
   scan.processAt = nil
   scan.nextAt = GetTime()
   scan.queries = 0
+  scan.backoff = 0
+  foreignCount = 0
   Log("Scan start for " .. scan.target.name .. " (level " .. scan.target.level ..
-      ", delay " .. db.queryDelay .. "s)")
+      ", delay " .. db.queryDelay .. "s, yield " .. db.yieldTime .. "s)")
   SetStatus("Starting scan for " .. scan.target.name .. "...")
   UpdateList()
 end
 
 local function StopScan(msg)
-  if scan.active then Log("Scan stopped: " .. (msg or "done")) end
+  if scan.active then Log(msg or "Scan stopped: done") end
   scan.active = false
   scan.waiting = false
   scan.queryPending = false
@@ -522,8 +594,10 @@ local function SendQuery()
   scan.queryPending = false
   scan.waiting = true
   scan.sentAt = GetTime()
+  scan.stallNoted = false
   scan.queries = scan.queries + 1
-  Log("Query class " .. classIndex .. " page " .. scan.page)
+  Log("Query class " .. classIndex .. " page " .. scan.page ..
+      (scan.backoff > 0 and (" (slowed +" .. scan.backoff .. "s)") or ""))
 end
 
 local function ProcessItem(i, p)
@@ -549,6 +623,7 @@ local function ProcessItem(i, p)
   PrepTip()
   tip:SetAuctionItem("list", i)
   local info = ReadTip()
+  FillFromItemInfo(info, link)
   entry = { name = name, link = link, itemString = itemString, texture = texture,
             price = buyout, listings = 1 }
   if info.slotName and CanEquip(p, info) then
@@ -569,6 +644,16 @@ local function ProcessPage()
     scan.nextAt = GetTime() + db.queryDelay
     return
   end
+  -- Adapt to the server: slow answers -> wait longer between searches,
+  -- quick answers -> gradually return to the normal delay.
+  local took = GetTime() - 0.3 - scan.sentAt
+  if took > 3 then
+    scan.backoff = math.min(math.max(scan.backoff * 2, db.queryDelay), 30)
+    Log(string.format("Slow answer (%.1fs); adding %ds between searches", took, scan.backoff))
+  else
+    scan.backoff = math.floor(scan.backoff / 2)
+  end
+
   local batch, total = GetNumAuctionItems("list")
   for i = 1, batch do ProcessItem(i, scan.target) end
 
@@ -808,12 +893,13 @@ end
 -- Tooltip comparison: bags, vendors, loot, AH, quest rewards.
 -- Adds a line for you and, if any, for alts it would be an upgrade for.
 ---------------------------------------------------------------------------
-local function AppendComparison(tooltip, loadIntoTip)
+local function AppendComparison(tooltip, loadIntoTip, link)
   if not db or not db.tooltip then return end
   local me = MyProfile()
   PrepTip()
   loadIntoTip()
   local info = ReadTip()
+  FillFromItemInfo(info, link)
   lastHover = info
   if not info.slotName then return end -- not equippable gear
 
@@ -853,22 +939,32 @@ local function AppendComparison(tooltip, loadIntoTip)
   if added then tooltip:Show() end -- resize to fit the new lines
 end
 
-local function HookSetter(name)
+-- getLink(a1, a2) returns the item's link, for the slot fallback above.
+local function HookSetter(name, getLink)
   local orig = GameTooltip[name]
   if not orig then return end
   GameTooltip[name] = function(self, a1, a2, a3)
     local r1, r2, r3 = orig(self, a1, a2, a3)
-    AppendComparison(self, function() tip[name](tip, a1, a2, a3) end)
+    local link = nil
+    if getLink then link = getLink(a1, a2) end
+    AppendComparison(self, function() tip[name](tip, a1, a2, a3) end, link)
     return r1, r2, r3
   end
 end
 
-HookSetter("SetBagItem")       -- bags and bank bags
-HookSetter("SetMerchantItem")  -- vendor window
-HookSetter("SetLootItem")      -- loot window
-HookSetter("SetAuctionItem")   -- AH browse list (Blizzard or addons using it)
-HookSetter("SetQuestItem")     -- quest reward choices (NPC dialog)
-HookSetter("SetQuestLogItem")  -- quest rewards in the quest log
+local function LinkVia(fname)
+  return function(a1, a2)
+    local f = G[fname]
+    if f then return f(a1, a2) end
+  end
+end
+
+HookSetter("SetBagItem", LinkVia("GetContainerItemLink"))   -- bags and bank bags
+HookSetter("SetMerchantItem", LinkVia("GetMerchantItemLink"))
+HookSetter("SetLootItem", LinkVia("GetLootSlotLink"))
+HookSetter("SetAuctionItem", LinkVia("GetAuctionItemLink"))
+HookSetter("SetQuestItem", LinkVia("GetQuestItemLink"))     -- quest reward choices
+HookSetter("SetQuestLogItem", LinkVia("GetQuestLogItemLink"))
 
 ---------------------------------------------------------------------------
 -- Events & scan driver
@@ -890,8 +986,14 @@ local function OnLoad()
   db.maxPrice = db.maxPrice or 0
   db.minQuality = db.minQuality or 1 -- 0 poor, 1 common, 2 uncommon...
   db.sortMode = db.sortMode or "gain"
-  db.queryDelay = db.queryDelay or 3
+  db.queryDelay = db.queryDelay or 5
+  db.yieldTime = db.yieldTime or 10
   db.maxLatency = db.maxLatency or 600
+  if (db.schema or 1) < 2 then
+    -- 1.2 defaulted to 3s between searches; raise saved settings to 5s
+    db.queryDelay = math.max(db.queryDelay, 5)
+    db.schema = 2
+  end
   if db.autoShow == nil then db.autoShow = true end
   if db.tooltip == nil then db.tooltip = true end
   if db.tooltipAlts == nil then db.tooltipAlts = true end
@@ -936,8 +1038,9 @@ driver:SetScript("OnEvent", function(self, ev, a1)
     Log("AH opened")
     if db.autoShow then frame:Show() end
   elseif ev == "AUCTION_HOUSE_CLOSED" then
+    -- fires more than once per close (and on disconnect); log it once
+    if ahOpen then Log("AH closed") end
     ahOpen = false
-    Log("AH closed")
     if scan.active then StopScan("Scan stopped: Auction House closed.") end
   elseif ev == "AUCTION_ITEM_LIST_UPDATE" then
     -- fires several times per search; wait for it to settle
@@ -958,7 +1061,22 @@ driver:SetScript("OnUpdate", function()
     ProcessPage()
     return
   end
-  if scan.queryPending and now >= scan.nextAt and CanSendAuctionQuery() then
+  if scan.queryPending and now >= scan.nextAt then
+    local quietFor = now - lastForeignQueryAt
+    if quietFor < db.yieldTime then
+      SetStatus(string.format("Waiting: another addon is using the AH (%ds)...",
+        math.ceil(db.yieldTime - quietFor)))
+      return
+    end
+    local wait = db.queryDelay + scan.backoff
+    if now - lastAnyQueryAt < wait then
+      if scan.backoff > 0 then
+        SetStatus(string.format("Server is slow; waiting %ds before the next page...",
+          math.ceil(wait - (now - lastAnyQueryAt))))
+      end
+      return
+    end
+    if not CanSendAuctionQuery() then return end
     local lat = Latency()
     if lat and lat > db.maxLatency then
       scan.nextAt = now + 2
@@ -967,8 +1085,16 @@ driver:SetScript("OnUpdate", function()
       return
     end
     SendQuery()
-  elseif scan.waiting and not scan.processAt and now - scan.sentAt > 15 then
-    Log("No answer in 15s, retrying page " .. scan.page)
+  elseif scan.waiting and not scan.processAt and now - scan.sentAt > 5 and not scan.stallNoted then
+    -- In the logged disconnect the server went silent for 11s first.
+    -- Whatever happens next, wait at least 20s before searching again.
+    scan.stallNoted = true
+    scan.backoff = math.max(scan.backoff, 20)
+    Log("No answer after 5s; server may be struggling, backing off")
+    SetStatus("Server is slow to answer; waiting...")
+  elseif scan.waiting and not scan.processAt and now - scan.sentAt > 30 then
+    -- long wait before retrying, so a slow answer is never overlapped
+    Log("No answer in 30s, retrying page " .. scan.page)
     scan.waiting = false
     scan.queryPending = true
     scan.nextAt = now + db.queryDelay
@@ -987,6 +1113,7 @@ local function ShowHelp()
   Print("/gsc weights | weight STAT VALUE | reset  - stat weights")
   Print("/gsc maxprice GOLD | mingain N | quality N  - result filters")
   Print("/gsc delay SECONDS  - wait between AH searches (now " .. db.queryDelay .. ")")
+  Print("/gsc yield SECONDS  - quiet time needed after another addon searches (now " .. db.yieldTime .. ")")
   Print("/gsc maxping MS  - pause scanning above this latency (now " .. db.maxLatency .. ")")
   Print("/gsc tooltip | alttips | autoshow  - toggles")
   Print("/gsc debug  - toggle debug log;  /gsc log  - show it;  /gsc clearlog")
@@ -1075,8 +1202,12 @@ SlashCmdList["GEARSCOUT"] = function(msg)
     Print("Minimum quality: " .. db.minQuality .. ". Rescan to apply.")
   elseif cmd == "delay" then
     local v = tonumber(rest)
-    if v and v >= 1 then db.queryDelay = v end
-    Print("Seconds between AH searches: " .. db.queryDelay .. " (minimum 1)")
+    if v and v >= 3 then db.queryDelay = v end
+    Print("Seconds between AH searches: " .. db.queryDelay .. " (minimum 3)")
+  elseif cmd == "yield" then
+    local v = tonumber(rest)
+    if v and v >= 5 then db.yieldTime = v end
+    Print("After another addon searches, wait " .. db.yieldTime .. "s of quiet (minimum 5)")
   elseif cmd == "maxping" then
     local v = tonumber(rest)
     if v and v >= 100 then db.maxLatency = v end
