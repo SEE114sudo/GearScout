@@ -44,20 +44,21 @@ local Sword     = MakeItem("Rusty Sword", 102, { {"Rusty Sword"}, {"One-Hand","S
                     {"10 - 20 Damage","Speed 2.60"}, {"(10.0 damage per second)"}, {"+3 Strength"} })
 local Shield    = MakeItem("Wood Shield", 103, { {"Wood Shield"}, {"Off Hand","Shield"}, {"800 Armor"} })
 local GreatHelm = MakeItem("Great Helm", 201, { {"Great Helm"}, {"Binds when equipped"},
-                    {"Head","Plate"}, {"300 Armor"}, {"+10 Strength"}, {"+8 Stamina"} })
+                    {"Head","Plate"}, {"300 Armor"}, {"+10 Strength"}, {"+8 Stamina"},
+                    {"Requires Level 38"} })
 local SilkHood  = MakeItem("Silk Hood", 202, { {"Silk Hood"}, {"Head","Cloth"}, {"20 Armor"},
-                    {"+10 Intellect"} })
+                    {"+10 Intellect"}, {"Requires Level 38"} })
 local BigAxe    = MakeItem("Big Axe", 204, { {"Big Axe"}, {"Two-Hand","Axe"},
-                    {"30 - 50 Damage","Speed 3.20"}, {"(25.0 damage per second)"}, {"+15 Strength"} })
+                    {"30 - 50 Damage","Speed 3.20"}, {"(25.0 damage per second)"}, {"+15 Strength"},
+                    {"Requires Level 40"} })
 -- A wand as these clients show it: the type on the LEFT of the slot line.
 local Wand      = MakeItem("Glowing Wand", 212, { {"Glowing Wand"}, {"Wand"},
                     {"15 - 25 Fire Damage","Speed 1.50"}, {"(13.3 damage per second)"} })
 
 MOCK.inventory = { [1] = OldHelm, [16] = Sword, [17] = Shield }
 MOCK.bags[0] = { GreatHelm, SilkHood, BigAxe, Wand }
-MOCK.pages[2] = { [0] = { total = 2, items = {
-  { item = GreatHelm, buyout = 30000 }, { item = SilkHood, buyout = 1000 } } } }
-MOCK.pages[1] = { [0] = { total = 1, items = { { item = BigAxe, buyout = 900000 } } } }
+MOCK.listings[2] = { { item = GreatHelm, buyout = 30000 }, { item = SilkHood, buyout = 1000 } }
+MOCK.listings[1] = { { item = BigAxe, buyout = 900000 } }
 
 ---------------------------------------------------------------------------
 print("Running on " .. _VERSION .. " with Equip Compare Adv from " .. ECA_DIR)

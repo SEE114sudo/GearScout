@@ -1,4 +1,4 @@
-GearScout 1.4 - Auction House upgrade finder for the 1.12 client (OctoWoW)
+GearScout 1.5 - Auction House upgrade finder for the 1.12 client (OctoWoW)
 
 INSTALL
   Launcher: paste https://github.com/SEE114sudo/GearScout
@@ -12,6 +12,18 @@ USE
   - Open the AH (Blizzard, Aegis or aux) and click "Scan AH".
   - "For: you" button cycles the scan target through your alts.
   - /gsc help  for all commands.
+
+WHAT A SCAN SEARCHES
+  Only weapons and armor near your level and at or above a quality floor,
+  so the auction house sends far fewer pages (faster, and less traffic).
+  - Required level: 5 below to 5 above your level by default.
+      /gsc levels 5 5     (below, ahead)   e.g. /gsc levels 8 0 for no future gear
+  - Gear above your level is shown with "Lvl N" in orange: buy it now,
+    wear it when you get there. Your class's armor and weapon rules are
+    checked (e.g. mail for hunters and shamans from level 40).
+  - Quality: "auto" searches white and better up to level 12 (greens are
+    scarce early on) and green and better after that.
+      /gsc quality auto|white|green|blue|epic
 
 WORKS WITH EQUIP COMPARE ADV (recommended, optional)
   Equip Compare Adv by stealthzi: https://github.com/notforever-ship-it/EquipCompareAdv

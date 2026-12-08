@@ -20,7 +20,7 @@ MOCK = {
   latency = 80,
   inventory = {},   -- [slotId] = item
   bags = {},        -- [bag][slot] = item
-  pages = {},       -- [classIndex][page] = { total = n, items = { auction, ... } }
+  listings = {},    -- [classIndex] = { { item = ..., buyout = ..., canUse = false? }, ... }
   queries = {},     -- log of QueryAuctionItems calls
   chat = {},
   frames = {},
@@ -28,8 +28,14 @@ MOCK = {
 }
 
 -- lines = { {left, right, rightRed, leftRed}, ... }
+-- The required level is read from a "Requires Level N" line, like the server knows it.
 function MakeItem(name, id, lines, quality)
-  return { name = name, id = id, quality = quality or 2, lines = lines,
+  local req = 0
+  for i = 1, getn(lines) do
+    local _, _, lvl = string.find(lines[i][1], "^Requires Level (%d+)")
+    if lvl then req = tonumber(lvl) end
+  end
+  return { name = name, id = id, quality = quality or 2, lines = lines, reqLevel = req,
            link = "|cff1eff00|Hitem:" .. id .. ":0:0:0|h[" .. name .. "]|h|r" }
 end
 
@@ -160,11 +166,31 @@ end
 -- client where Aegis replaces the Blizzard AH window.
 function GetAuctionItemClasses() return "Weapon", "Armor" end
 function CanSendAuctionQuery() return 1 end
+-- Filters like the server: required level window, usable now (class and
+-- level), minimum quality; then hands back one page of 50.
+local function UsableNow(a)
+  return a.canUse ~= false and a.item.reqLevel <= MOCK.level
+end
 function QueryAuctionItems(name, minL, maxL, inv, class, sub, page, usable, quality)
-  table.insert(MOCK.queries, { class = class, page = page, maxLevel = maxL,
-                               usable = usable, at = MOCK.time })
-  local byClass = MOCK.pages[class] or {}
-  MOCK.current = byClass[page] or { total = 0, items = {} }
+  table.insert(MOCK.queries, { class = class, page = page, minLevel = minL, maxLevel = maxL,
+                               usable = usable, quality = quality, at = MOCK.time })
+  local matches = {}
+  local all = MOCK.listings[class] or {}
+  for i = 1, getn(all) do
+    local a = all[i]
+    local rl = a.item.reqLevel
+    local ok = true
+    if type(minL) == "number" and rl < minL then ok = false end
+    if type(maxL) == "number" and rl > maxL then ok = false end
+    if usable and not UsableNow(a) then ok = false end
+    if type(quality) == "number" and quality >= 0 and a.item.quality < quality then ok = false end
+    if ok then table.insert(matches, a) end
+  end
+  local items = {}
+  for i = (page or 0) * 50 + 1, math.min(getn(matches), ((page or 0) + 1) * 50) do
+    table.insert(items, matches[i])
+  end
+  MOCK.current = { total = getn(matches), items = items }
 end
 function GetNumAuctionItems(kind)
   return getn(MOCK.current.items), MOCK.current.total
@@ -172,8 +198,8 @@ end
 function GetAuctionItemInfo(kind, i)
   local a = MOCK.current.items[i]
   local it = a.item
-  local canUse = true
-  if a.canUse == false then canUse = nil end
+  local canUse = nil
+  if UsableNow(a) then canUse = 1 end
   return it.name, "Interface\\Icons\\INV_Misc_QuestionMark", 1, it.quality, canUse,
          0, a.buyout, 0, a.buyout, 0, nil, "Seller"
 end

@@ -268,6 +268,15 @@ local SLOT_FALLBACK = { [1]="Head", [2]="Neck", [3]="Shoulder", [5]="Chest", [6]
   [7]="Legs", [8]="Feet", [9]="Wrist", [10]="Hands", [11]="Finger", [12]="Finger",
   [13]="Trinket", [14]="Trinket", [15]="Back", [16]="Main Hand", [17]="Off Hand", [18]="Ranged" }
 
+-- Item quality, as the AH search takes it: this quality or better.
+local QUALITY = { [0] = "grey", [1] = "white", [2] = "green", [3] = "blue", [4] = "epic" }
+local QUALITY_BY_NAME = { poor = 0, grey = 0, gray = 0, common = 1, white = 1,
+  uncommon = 2, green = 2, rare = 3, blue = 3, epic = 4, purple = 4 }
+
+-- Below this level greens are scarce, so "auto" quality includes whites.
+local AUTO_WHITE_UNTIL = 12
+local MAX_LEVEL = 60
+
 ---------------------------------------------------------------------------
 -- State
 ---------------------------------------------------------------------------
@@ -393,8 +402,16 @@ local function Evaluate(slotName, score, eq, class)
   return nil
 end
 
+-- Lowest level at which this class can wear the item's armor type (mail
+-- for hunters and shamans and plate for warriors and paladins start at 40).
+local function ProfLevel(class, info)
+  local armor = info.kind and ARMOR_PROF[info.kind]
+  return (armor and armor[class]) or 1
+end
+
 -- Can this character (profile) wear the item? For the logged-in character
--- the game's red text decides; for alts, the class tables above.
+-- the game's red text decides; for alts, and for gear above your level,
+-- the class tables above, at the profile's level.
 local function CanEquip(p, info)
   if p.isMe then return not info.unusable end
   if info.reqLevel and info.reqLevel > p.level then return false end
@@ -533,7 +550,8 @@ end
 
 local function MyProfile()
   EnsureEquipped()
-  return { key = MyKey(), name = UnitName("player"), class = MyClass(),
+  local classLocal = UnitClass("player")
+  return { key = MyKey(), name = UnitName("player"), class = MyClass(), classLocal = classLocal,
            level = UnitLevel("player"), weights = db.weights, eq = equipped, isMe = true }
 end
 
@@ -574,6 +592,42 @@ local UpdateList, SetStatus -- forward declarations
 
 local SCAN_CLASSES = { 1, 2 } -- auction categories: 1 = Weapon, 2 = Armor
 
+-- Quality floor for a character of this level: the user's setting, or
+-- "auto": whites while greens are scarce, greens after.
+local function QualityFloor(level)
+  if db.minQuality then return db.minQuality end
+  if level <= AUTO_WHITE_UNTIL then return 1 end
+  return 2
+end
+
+-- The searches a scan runs. Required level is limited to a window around
+-- the character (db.levelsBelow / db.levelsAhead) and quality to the
+-- floor above, so the server only sends pages that can hold upgrades.
+-- For yourself each category is searched twice:
+--   * up to your level with the game's "usable" filter (it only returns
+--     gear you can equip right now, so the server drops other classes' gear)
+--   * the levels ahead without it, checked against your class here
+-- For an alt there is one search per category without the usable filter
+-- (the server only knows the character that is logged in).
+local function BuildSteps(p)
+  local steps = {}
+  local L = p.level
+  local lo = math.max(1, L - db.levelsBelow)
+  local hi = math.min(MAX_LEVEL, L + db.levelsAhead)
+  local q = QualityFloor(L)
+  for _, class in ipairs(SCAN_CLASSES) do
+    if p.isMe then
+      table.insert(steps, { class = class, min = lo, max = L, usable = 1, quality = q })
+      if hi > L then
+        table.insert(steps, { class = class, min = L + 1, max = hi, quality = q, future = true })
+      end
+    else
+      table.insert(steps, { class = class, min = lo, max = hi, quality = q })
+    end
+  end
+  return steps, lo, hi, q
+end
+
 local ourQuery = false   -- true while GearScout itself is calling QueryAuctionItems
 local lastQueryOurs = false
 local lastAnyQueryAt = -1000     -- last search by anyone
@@ -609,10 +663,13 @@ local function StartScan()
   end
   if scan.active then Print("Already scanning."); return end
   scan.target = TargetProfile()
+  local lo, hi, q
+  scan.steps, lo, hi, q = BuildSteps(scan.target)
+  scan.range = "levels " .. lo .. "-" .. hi .. ", " .. QUALITY[q] .. "+"
   seen = {}
   offset = 0
   scan.active = true
-  scan.classPos = 1
+  scan.stepPos = 1
   scan.page = 0
   scan.waiting = false
   scan.queryPending = true
@@ -622,8 +679,8 @@ local function StartScan()
   scan.backoff = 0
   foreignCount = 0
   Log("Scan start for " .. scan.target.name .. " (level " .. scan.target.level ..
-      ", delay " .. db.queryDelay .. "s, yield " .. db.yieldTime .. "s)")
-  SetStatus("Starting scan for " .. scan.target.name .. "...")
+      ", " .. scan.range .. ", delay " .. db.queryDelay .. "s, yield " .. db.yieldTime .. "s)")
+  SetStatus("Starting scan for " .. scan.target.name .. " (" .. scan.range .. ")...")
   UpdateList()
 end
 
@@ -638,31 +695,28 @@ local function StopScan(msg)
 end
 
 local function SendQuery()
-  local classIndex = SCAN_CLASSES[scan.classPos]
-  -- Usable-only filter is decided by the server for the logged-in
-  -- character, so it's only used when scanning for yourself.
-  local usable = nil
-  if scan.target.isMe then usable = 1 end
+  local st = scan.steps[scan.stepPos]
   ourQuery = true
-  -- name, minLevel, maxLevel, invType, class, subclass, page, usableOnly, quality
-  QueryAuctionItems("", "", scan.target.level, nil, classIndex, nil, scan.page, usable, -1)
+  -- name, minLevel, maxLevel, invType, class, subclass, page, usableOnly, minQuality
+  QueryAuctionItems("", st.min, st.max, nil, st.class, nil, scan.page, st.usable, st.quality)
   ourQuery = false
   scan.queryPending = false
   scan.waiting = true
   scan.sentAt = GetTime()
   scan.stallNoted = false
   scan.queries = scan.queries + 1
-  Log("Query class " .. classIndex .. " page " .. scan.page ..
+  Log("Query class " .. st.class .. " levels " .. st.min .. "-" .. st.max .. " page " .. scan.page ..
       (scan.backoff > 0 and (" (slowed +" .. scan.backoff .. "s)") or ""))
 end
 
-local function ProcessItem(i, p)
+local function ProcessItem(i, p, st)
   local name, texture, count, quality, canUse, level, minBid, minInc, buyout =
     GetAuctionItemInfo("list", i)
   if not name then return end
-  if p.isMe and not canUse then return end
+  -- gear above your level is never "usable" yet; it is checked below instead
+  if p.isMe and not st.future and not canUse then return end
   if not buyout or buyout <= 0 then return end -- bid-only auctions are skipped
-  if (quality or 0) < db.minQuality then return end
+  if (quality or 0) < st.quality then return end
 
   local link = GetAuctionItemLink("list", i)
   if not link then return end
@@ -682,7 +736,15 @@ local function ProcessItem(i, p)
   FillFromItemInfo(info, link)
   entry = { name = name, link = link, itemString = itemString, texture = texture,
             price = buyout, listings = 1 }
-  if info.slotName and CanEquip(p, info) then
+  -- Gear above the character's level: check the class rules at the top of
+  -- the window, and remember the level it becomes wearable at.
+  local check = p
+  if st.future or not p.isMe then
+    check = { class = p.class, classLocal = p.classLocal, level = st.max, isMe = false }
+  end
+  entry.useLevel = math.max(info.reqLevel or 0, ProfLevel(p.class, info))
+  entry.future = entry.useLevel > p.level
+  if info.slotName and CanEquip(check, info) then
     local gain, label, verdict
     if p.isMe then gain, label, verdict = ECAScore() end
     if gain then
@@ -717,23 +779,25 @@ local function ProcessPage()
     scan.backoff = math.floor(scan.backoff / 2)
   end
 
+  local st = scan.steps[scan.stepPos]
   local batch, total = GetNumAuctionItems("list")
-  for i = 1, batch do ProcessItem(i, scan.target) end
+  for i = 1, batch do ProcessItem(i, scan.target, st) end
 
   local classes = { GetAuctionItemClasses() }
-  local cname = classes[SCAN_CLASSES[scan.classPos]] or "?"
+  local cname = (classes[st.class] or "?") .. " " .. st.min .. "-" .. st.max
   local pages = math.max(1, math.ceil(total / 50))
   Log("Got " .. batch .. " of " .. total .. " (" .. cname .. " page " .. (scan.page + 1) .. "/" .. pages .. ")")
-  SetStatus(scan.target.name .. ": " .. cname .. " page " .. (scan.page + 1) .. " / " .. pages)
+  SetStatus(scan.target.name .. ": " .. cname .. ", page " .. (scan.page + 1) .. " / " .. pages ..
+            "  (search " .. scan.stepPos .. " of " .. getn(scan.steps) .. ")")
 
   if (scan.page + 1) * 50 < total then
     scan.page = scan.page + 1
   else
-    scan.classPos = scan.classPos + 1
+    scan.stepPos = scan.stepPos + 1
     scan.page = 0
   end
 
-  if scan.classPos > getn(SCAN_CLASSES) then
+  if scan.stepPos > getn(scan.steps) then
     StopScan()
     SetStatus("Done: " .. getn(display) .. " upgrade(s) for " .. scan.target.name .. ".")
     Print("Scan complete: " .. getn(display) .. " upgrade(s) for " .. scan.target.name .. ".")
@@ -903,6 +967,9 @@ for i = 1, ROWS do
     else
       GameTooltip:AddLine(string.format("Score %.1f  (+%.1f over equipped)", e.score or 0, e.gain), 0.2, 1, 0.6)
     end
+    if e.future then
+      GameTooltip:AddLine("Wearable at level " .. e.useLevel .. " - you can buy it now and equip it then.", 1, 0.65, 0)
+    end
     GameTooltip:AddLine(e.listings .. " listing(s), cheapest " .. Money(e.price), 1, 1, 1)
     GameTooltip:AddLine("Click: search it in the AH.  Shift-click: link in chat.", 0.6, 0.6, 0.6)
     GameTooltip:Show()
@@ -940,7 +1007,11 @@ UpdateList = function()
     if e then
       r.icon:SetTexture(e.texture)
       r.name:SetText(e.link)
-      r.slot:SetText(e.slot or "")
+      if e.future then
+        r.slot:SetText("|cffffa500Lvl " .. e.useLevel .. "|r")
+      else
+        r.slot:SetText(e.slot or "")
+      end
       r.gain:SetText(string.format("|cff33ff33+%.1f|r", e.gain))
       r.price:SetText(Money(e.price))
       r:Show()
@@ -979,6 +1050,9 @@ local function AppendComparison(tooltip, loadIntoTip, link)
   else
     local s = Score(info.stats, IsRangedSlot(info.slotName), me.weights)
     local gain, label = Evaluate(info.slotName, s, me.eq, me.class)
+    if gain and info.reqLevel and info.reqLevel > me.level then
+      label = label .. ", Lvl " .. info.reqLevel
+    end
     if gain then
       if gain > 0.05 then
         tooltip:AddLine(string.format("GearScout: +%.1f upgrade (%s)", gain, label), 0.2, 1, 0.2)
@@ -995,9 +1069,14 @@ local function AppendComparison(tooltip, loadIntoTip, link)
     local keys = AltKeys()
     for i = 1, getn(keys) do
       local p = AltProfile(keys[i])
-      if p and CanEquip(p, info) then
+      -- include gear the alt can wear within the "levels ahead" window
+      local check = p and { class = p.class, classLocal = p.classLocal,
+                            level = p.level + db.levelsAhead, isMe = false }
+      if p and CanEquip(check, info) then
         local s = Score(info.stats, IsRangedSlot(info.slotName), p.weights)
         local gain, label = Evaluate(info.slotName, s, p.eq, p.class)
+        local need = math.max(info.reqLevel or 0, ProfLevel(p.class, info))
+        if label and need > p.level then label = label .. ", Lvl " .. need end
         if gain and gain > 0.05 then
           tooltip:AddLine(string.format("  %s: +%.1f (%s)", p.name, gain, label), 0.4, 0.8, 1)
           added = true
@@ -1053,15 +1132,23 @@ local function OnLoad()
   db.weights = db.weights or ClassDefaults()
   db.minGain = db.minGain or 1
   db.maxPrice = db.maxPrice or 0
-  db.minQuality = db.minQuality or 1 -- 0 poor, 1 common, 2 uncommon...
+  -- db.minQuality: nil = auto (white+ to level 12, green+ after), or 0-4
   db.sortMode = db.sortMode or "gain"
   db.queryDelay = db.queryDelay or 5
   db.yieldTime = db.yieldTime or 10
   db.maxLatency = db.maxLatency or 600
+  db.levelsBelow = db.levelsBelow or 5
+  db.levelsAhead = db.levelsAhead or 5
   if (db.schema or 1) < 2 then
     -- 1.2 defaulted to 3s between searches; raise saved settings to 5s
     db.queryDelay = math.max(db.queryDelay, 5)
     db.schema = 2
+  end
+  if db.schema < 3 then
+    -- before 1.5 every character saved minQuality = 1 (white) by default;
+    -- switch those to "auto" so greens are the floor after level 12
+    if db.minQuality == 1 then db.minQuality = nil end
+    db.schema = 3
   end
   if db.autoShow == nil then db.autoShow = true end
   if db.tooltip == nil then db.tooltip = true end
@@ -1180,7 +1267,10 @@ local function ShowHelp()
   Print("/gsc chars  - list characters GearScout knows")
   Print("/gsc forget NAME  - remove a character")
   Print("/gsc weights | weight STAT VALUE | reset  - stat weights")
-  Print("/gsc maxprice GOLD | mingain N | quality N  - result filters")
+  Print("/gsc levels BELOW AHEAD  - level window to search (now -" .. db.levelsBelow .. " / +" .. db.levelsAhead .. ")")
+  Print("/gsc quality auto|white|green|blue|epic  - lowest quality to search (now " ..
+        (db.minQuality and QUALITY[db.minQuality] or "auto") .. ")")
+  Print("/gsc maxprice GOLD | mingain N  - result filters")
   Print("/gsc delay SECONDS  - wait between AH searches (now " .. db.queryDelay .. ")")
   Print("/gsc yield SECONDS  - quiet time needed after another addon searches (now " .. db.yieldTime .. ")")
   Print("/gsc maxping MS  - pause scanning above this latency (now " .. db.maxLatency .. ")")
@@ -1268,8 +1358,31 @@ SlashCmdList["GEARSCOUT"] = function(msg)
     db.minGain = tonumber(rest) or 1
     Print("Minimum gain: " .. db.minGain); UpdateList()
   elseif cmd == "quality" then
-    db.minQuality = tonumber(rest) or 1
-    Print("Minimum quality: " .. db.minQuality .. ". Rescan to apply.")
+    local v = string.lower(rest or "")
+    if v == "auto" then
+      db.minQuality = nil
+    elseif QUALITY_BY_NAME[v] then
+      db.minQuality = QUALITY_BY_NAME[v]
+    elseif tonumber(v) and QUALITY[tonumber(v)] then
+      db.minQuality = tonumber(v)
+    elseif v ~= "" then
+      Print("Usage: /gsc quality auto|grey|white|green|blue|epic")
+      return
+    end
+    if db.minQuality then
+      Print("Searching " .. QUALITY[db.minQuality] .. " items and better. Rescan to apply.")
+    else
+      Print("Quality: auto (white+ up to level " .. AUTO_WHITE_UNTIL .. ", green+ after). Rescan to apply.")
+    end
+  elseif cmd == "levels" then
+    local _, _, below, ahead = string.find(rest or "", "^(%d+)%s*(%d*)$")
+    below, ahead = tonumber(below), tonumber(ahead)
+    if below then db.levelsBelow = math.min(below, 60) end
+    if ahead then db.levelsAhead = math.min(ahead, 20) end
+    local L = UnitLevel("player")
+    Print("Searching required levels " .. math.max(1, L - db.levelsBelow) .. "-" ..
+          math.min(MAX_LEVEL, L + db.levelsAhead) .. " (you are " .. L .. "). " ..
+          "Set with /gsc levels BELOW AHEAD, e.g. /gsc levels 5 5 or /gsc levels 8 0.")
   elseif cmd == "delay" then
     local v = tonumber(rest)
     if v and v >= 3 then db.queryDelay = v end

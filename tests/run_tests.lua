@@ -46,14 +46,16 @@ local RingA     = MakeItem("Copper Band", 104, { {"Copper Band"}, {"Finger"}, {"
 local RingB     = MakeItem("Iron Band", 105, { {"Iron Band"}, {"Finger"}, {"+10 Strength"} })   -- 20
 
 local GreatHelm = MakeItem("Great Helm", 201, { {"Great Helm"}, {"Binds when equipped"},
-                    {"Head","Plate"}, {"300 Armor"}, {"+10 Strength"}, {"+8 Stamina"} }) -- 32.4
+                    {"Head","Plate"}, {"300 Armor"}, {"+10 Strength"}, {"+8 Stamina"},
+                    {"Requires Level 38"} })                                -- 32.4
 local SilkHood  = MakeItem("Silk Hood", 202, { {"Silk Hood"}, {"Head","Cloth"}, {"20 Armor"},
-                    {"+10 Intellect"} })
-local MightBand = MakeItem("Band of Might", 203, { {"Band of Might"}, {"Finger"}, {"+8 Strength"} })
+                    {"+10 Intellect"}, {"Requires Level 32"} })
+local MightBand = MakeItem("Band of Might", 203, { {"Band of Might"}, {"Finger"}, {"+8 Strength"},
+                    {"Requires Level 36"} })
 local BigAxe    = MakeItem("Big Axe", 204, { {"Big Axe"}, {"Two-Hand","Axe"},
-                    {"(25.0 damage per second)"}, {"+15 Strength"} })
+                    {"(25.0 damage per second)"}, {"+15 Strength"}, {"Requires Level 40"} })
 local BadMace   = MakeItem("Cursed Mace", 205, { {"Cursed Mace"}, {"One-Hand","Mace"},
-                    {"(30.0 damage per second)"} })
+                    {"(30.0 damage per second)"}, {"Requires Level 37"} })
 local CursedRing= MakeItem("Cursed Ring", 206, { {"Cursed Ring"}, {"Finger"}, {"+20 Strength"},
                     {"-10 Stamina"} })
 local CritCloak = MakeItem("Cloak of Edges", 207, { {"Cloak of Edges"}, {"Back"}, {"30 Armor"},
@@ -63,6 +65,21 @@ local RedBow    = MakeItem("Elven Bow", 208, { {"Elven Bow"}, {"Ranged","Bow", t
 local Potion    = MakeItem("Healing Potion", 209, { {"Healing Potion"}, {"Use: Restores 500 health."} }, 1)
 local ElderRobe = MakeItem("Robe of the Elders", 210, { {"Robe of the Elders"}, {"Chest","Cloth"},
                     {"40 Armor"}, {"+20 Intellect"}, {"Requires Level 35"} })
+
+-- Level window and quality fixtures for a level 40 warrior (window 35-45)
+local FutureSword = MakeItem("Gleaming Sword", 213, { {"Gleaming Sword"}, {"One-Hand","Sword"},
+                    {"(20.0 damage per second)"}, {"Requires Level 43"} })       -- 240
+local TooHighSword = MakeItem("Runed Blade", 214, { {"Runed Blade"}, {"One-Hand","Sword"},
+                    {"(30.0 damage per second)"}, {"Requires Level 47"} })
+local OldCap    = MakeItem("Old Cap", 215, { {"Old Cap"}, {"Head","Mail"}, {"+20 Strength"},
+                    {"Requires Level 10"} })                                -- 40: beats 18, but level 10
+local WhiteBracers = MakeItem("Sturdy Bracers", 216, { {"Sturdy Bracers"}, {"Wrist","Mail"},
+                    {"100 Armor"}, {"Requires Level 38"} }, 1)              -- white, 2.0
+local Fillers = {}
+for i = 1, 48 do
+  Fillers[i] = MakeItem("Filler Sash " .. i, 300 + i, { {"Filler Sash " .. i}, {"Waist","Cloth"},
+                        {"+1 Spirit"}, {"Requires Level 36"} })
+end
 
 -- Wands whose tooltip slot line GearScout doesn't recognise (as seen in
 -- the user's saved data); the slot must come from GetItemInfo instead.
@@ -74,24 +91,23 @@ local NewWand   = RegisterItem(MakeItem("Glowing Wand", 212, { {"Glowing Wand"},
 NewWand.equipLoc = "INVTYPE_RANGEDRIGHT"; NewWand.subType = "Wands"
 
 MOCK.inventory = { [1] = OldHelm, [11] = RingA, [12] = RingB, [16] = Sword, [17] = Shield, [18] = Baton }
-MOCK.bags[0] = { GreatHelm, SilkHood, RedBow, Potion, BigAxe, CursedRing, CritCloak, NewWand }
+MOCK.bags[0] = { GreatHelm, SilkHood, RedBow, Potion, BigAxe, CursedRing, CritCloak, NewWand, FutureSword }
 
-MOCK.pages[2] = { -- Armor: 51 results, two pages
-  [0] = { total = 51, items = {
-    { item = GreatHelm, buyout = 50000 },
-    { item = GreatHelm, buyout = 30000 },
-    { item = SilkHood,  buyout = 1000 },
-  } },
-  [1] = { total = 51, items = {
-    { item = MightBand, buyout = 20000 },
-    { item = ElderRobe, buyout = 5000 },
-  } },
+MOCK.listings[2] = { -- Armor
+  { item = GreatHelm, buyout = 50000 },
+  { item = GreatHelm, buyout = 30000 },
+  { item = SilkHood,  buyout = 1000 },
+  { item = MightBand, buyout = 20000 },
+  { item = ElderRobe, buyout = 5000 },
+  { item = OldCap, buyout = 100 },
+  { item = WhiteBracers, buyout = 200 },
 }
-MOCK.pages[1] = { -- Weapon
-  [0] = { total = 2, items = {
-    { item = BigAxe,  buyout = 900000 },
-    { item = BadMace, buyout = 100, canUse = false },
-  } },
+for i = 1, 48 do table.insert(MOCK.listings[2], { item = Fillers[i], buyout = 500 }) end
+MOCK.listings[1] = { -- Weapon
+  { item = BigAxe,  buyout = 900000 },
+  { item = BadMace, buyout = 100, canUse = false },
+  { item = FutureSword, buyout = 40000 },
+  { item = TooHighSword, buyout = 10 },
 }
 
 -- Saved data from earlier logins: a priest alt on the same realm and
@@ -105,8 +121,8 @@ GearScoutAccount = { chars = {
     classLocal = "Priest", level = 30, weights = { INT = 1 }, gear = {} },
 } }
 
--- Settings saved by 1.2 (3s delay) must be raised to the new 5s minimum.
-GearScoutDB = { queryDelay = 3 }
+-- Settings saved by 1.2 (3s delay, quality saved as white) must be updated.
+GearScoutDB = { queryDelay = 3, minQuality = 1 }
 
 -- Every search in the log must respect the spacing rules: ours at least
 -- 5s after any search, and at least 10s after another addon's (class 4
@@ -145,6 +161,8 @@ FireEvent("PLAYER_ENTERING_WORLD")
 Tick(3)
 check("saved variables created", GearScoutDB and GearScoutDB.weights.STR == 2.0)
 check("old 3s delay raised to 5s", GearScoutDB.queryDelay == 5, GearScoutDB.queryDelay)
+check("old saved white quality switched to auto", GearScoutDB.minQuality == nil, GearScoutDB.minQuality)
+check("level window defaults to -5/+5", GearScoutDB.levelsBelow == 5 and GearScoutDB.levelsAhead == 5)
 local snap = GearScoutAccount.chars["Tank-Octo"]
 check("own gear snapshot saved for alts", snap and snap.level == 40 and snap.gear[1]
   and snap.gear[1].stats.STR == 5 and snap.class == "WARRIOR")
@@ -153,7 +171,7 @@ print("Bag tooltips")
 check("plate helm upgrade", Has(hoverBag(0, 1), "GearScout: +14.4 upgrade (Head)"))
 local t = hoverBag(0, 2)
 check("cloth hood: downgrade for you", Has(t, "GearScout: -17.6 vs equipped (Head)"), t[1])
-check("cloth hood: upgrade line for priest alt", Has(t, "  Healz: +8.0 (Head)"), t[2])
+check("cloth hood: upgrade line for priest alt, marked with its level", Has(t, "  Healz: +8.0 (Head, Lvl 32)"), t[2])
 check("other-faction alt not shown", getn(t) == 2, getn(t))
 check("plate helm: no alt line (priest can't wear plate)", getn(hoverBag(0, 1)) == 1)
 check("red (unusable) bow", Has(hoverBag(0, 3), "GearScout: you can't use this"))
@@ -165,6 +183,8 @@ check("equipped wand gets a slot via fallback", GearScoutAccount.chars["Tank-Oct
 t = hoverBag(0, 8)
 check("wand slot from GetItemInfo: compared to equipped wand", Has(t, "GearScout: +6.3 upgrade (Ranged)"), t[1])
 check("wand kind from GetItemInfo: priest alt can use it", Has(t, "  Healz: +40.0 (Ranged)"), t[2])
+check("gear above your level marked with its level", Has(hoverBag(0, 9), "GearScout: +114.0 upgrade (One-Hand, Lvl 43)"),
+  GameTooltip.added[1])
 
 print("Gear and weight changes")
 MOCK.inventory[1] = GreatHelm
@@ -206,18 +226,28 @@ MOCK.chat = {}; MOCK.queries = {}
 SlashCmdList["GEARSCOUT"]("scan")
 check("scan finishes", RunScan())
 local q = MOCK.queries
-check("3 searches: weapons p0, armor p0, armor p1", getn(q) == 3 and q[1].class == 1
-  and q[2].class == 2 and q[2].page == 0 and q[3].class == 2 and q[3].page == 1, getn(q))
-check("usable-only filter, capped at your level", q[1].usable == 1 and q[1].maxLevel == 40)
+check("5 searches: weapons now/ahead, armor now (2 pages)/ahead", getn(q) == 5
+  and q[1].class == 1 and q[2].class == 1 and q[3].class == 2 and q[3].page == 0
+  and q[4].class == 2 and q[4].page == 1 and q[5].class == 2, getn(q))
+check("now: levels 35-40 with the usable filter", q[1].minLevel == 35 and q[1].maxLevel == 40 and q[1].usable == 1)
+check("ahead: levels 41-45 without it", q[2].minLevel == 41 and q[2].maxLevel == 45 and q[2].usable == nil)
+check("auto quality at level 40 searches greens and up", q[1].quality == 2 and q[2].quality == 2, q[1].quality)
 CheckSpacing("own scan")
 local r = GearScout.GetResults()
-check("3 upgrades found", getn(r) == 3, getn(r))
+local byName = {}
+for i = 1, getn(r) do byName[r[i].name] = r[i] end
+check("4 upgrades found", getn(r) == 4, getn(r))
 check("sorted by gain: Big Axe first", r[1] and r[1].name == "Big Axe")
-local helm
-for i = 1, getn(r) do if r[i].name == "Great Helm" then helm = r[i] end end
+check("level-10 cap not listed (outside the window)", byName["Old Cap"] == nil)
+check("level-47 sword not listed (outside the window)", byName["Runed Blade"] == nil)
+check("white bracers not listed (below green)", byName["Sturdy Bracers"] == nil)
+check("level-43 sword listed as a future upgrade", byName["Gleaming Sword"] and
+  byName["Gleaming Sword"].future and byName["Gleaming Sword"].useLevel == 43)
+check("current gear not marked future", byName["Great Helm"] and not byName["Great Helm"].future)
+local helm = byName["Great Helm"]
 check("duplicates merged at cheapest price", helm and helm.price == 30000 and helm.listings == 2)
 SlashCmdList["GEARSCOUT"]("maxprice 10")
-check("maxprice 10g hides the 90g axe", getn(GearScout.GetResults()) == 2)
+check("maxprice 10g hides the 90g axe", getn(GearScout.GetResults()) == 3)
 SlashCmdList["GEARSCOUT"]("maxprice 0")
 
 print("High latency pauses the scan")
@@ -236,8 +266,8 @@ TickUntilOurQuery()                           -- our first search goes out
 QueryAuctionItems("linen cloth", "", "", nil, 4, nil, 0, nil, -1) -- e.g. Aegis
 FireEvent("AUCTION_ITEM_LIST_UPDATE")
 check("scan still finishes", RunScan())
-check("our page was asked for again", getn(MOCK.queries) == 5, getn(MOCK.queries))
-check("results not polluted", getn(GearScout.GetResults()) == 3, getn(GearScout.GetResults()))
+check("our page was asked for again", getn(MOCK.queries) == 7, getn(MOCK.queries))
+check("results not polluted", getn(GearScout.GetResults()) == 4, getn(GearScout.GetResults()))
 CheckSpacing("one foreign search")
 
 print("Replay of the disconnect: another addon keeps searching mid-scan")
@@ -255,7 +285,7 @@ end
 local sentDuring = getn(MOCK.queries) - ours - 10
 check("GearScout sends nothing while the other addon is active", sentDuring == 0, sentDuring)
 check("scan finishes once the AH goes quiet", RunScan())
-check("results complete", getn(GearScout.GetResults()) == 3, getn(GearScout.GetResults()))
+check("results complete", getn(GearScout.GetResults()) == 4, getn(GearScout.GetResults()))
 CheckSpacing("busy AH")
 
 print("Replay of the logged stall: server silent 11s, then another addon searches")
@@ -286,11 +316,56 @@ check("target set to alt", ChatHas("Scanning for: Healz"))
 SlashCmdList["GEARSCOUT"]("scan")
 check("alt scan finishes", RunScan())
 q = MOCK.queries
-check("no usable-only filter, alt's level cap", q[1].usable == nil and q[1].maxLevel == 30)
+check("one search per category for an alt", getn(q) == 2, getn(q))
+check("alt window 25-35, no usable filter", q[1].usable == nil and q[1].minLevel == 25 and q[1].maxLevel == 35)
 r = GearScout.GetResults()
-check("only the cloth hood is an upgrade for the priest", getn(r) == 1 and r[1].name == "Silk Hood",
-  r[1] and r[1].name)
+byName = {}
+for i = 1, getn(r) do byName[r[i].name] = r[i] end
+check("priest: cloth hood (now) and robe (level 35) found", getn(r) == 2 and byName["Silk Hood"]
+  and byName["Robe of the Elders"], getn(r))
+check("robe marked for level 35", byName["Robe of the Elders"] and byName["Robe of the Elders"].future
+  and byName["Robe of the Elders"].useLevel == 35)
 SlashCmdList["GEARSCOUT"]("for me")
+
+print("Quality and level settings")
+SlashCmdList["GEARSCOUT"]("quality white")
+MOCK.chat = {}; MOCK.queries = {}
+SlashCmdList["GEARSCOUT"]("scan")
+RunScan()
+byName = {}
+r = GearScout.GetResults()
+for i = 1, getn(r) do byName[r[i].name] = r[i] end
+check("/gsc quality white: searches whites", MOCK.queries[1].quality == 1, MOCK.queries[1].quality)
+check("white bracers now listed", byName["Sturdy Bracers"] ~= nil)
+SlashCmdList["GEARSCOUT"]("quality auto")
+check("/gsc quality auto clears the setting", GearScoutDB.minQuality == nil)
+
+SlashCmdList["GEARSCOUT"]("levels 30 0")
+MOCK.chat = {}; MOCK.queries = {}
+SlashCmdList["GEARSCOUT"]("scan")
+RunScan()
+byName = {}
+r = GearScout.GetResults()
+for i = 1, getn(r) do byName[r[i].name] = r[i] end
+local anyAhead = false
+for i = 1, getn(MOCK.queries) do if MOCK.queries[i].minLevel == 41 then anyAhead = true end end
+check("/gsc levels 30 0: window 10-40", MOCK.queries[1].minLevel == 10 and MOCK.queries[1].maxLevel == 40)
+check("no 'ahead' searches when ahead is 0", not anyAhead)
+check("the level-10 cap is found with a wider window", byName["Old Cap"] ~= nil)
+SlashCmdList["GEARSCOUT"]("levels 5 5")
+
+MOCK.level = 10
+MOCK.chat = {}; MOCK.queries = {}
+SlashCmdList["GEARSCOUT"]("scan")
+RunScan()
+check("level 10: window 5-15, whites included (auto)", MOCK.queries[1].minLevel == 5 and
+  MOCK.queries[2].maxLevel == 15 and MOCK.queries[1].quality == 1, MOCK.queries[1].quality)
+MOCK.level = 58
+MOCK.chat = {}; MOCK.queries = {}
+SlashCmdList["GEARSCOUT"]("scan")
+RunScan()
+check("level 58: window capped at 60", MOCK.queries[2].maxLevel == 60, MOCK.queries[2].maxLevel)
+MOCK.level = 40
 
 print("Scan stops if the AH closes")
 SlashCmdList["GEARSCOUT"]("scan")
