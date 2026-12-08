@@ -2,7 +2,8 @@
 ## Title: GearScout
 ## Notes: Finds gear upgrades on the Auction House for you and your alts.
 ## Author: SEE114sudo
-## Version: 1.3
+## Version: 1.4
 ## SavedVariables: GearScoutAccount
 ## SavedVariablesPerCharacter: GearScoutDB
+## OptionalDeps: EquipCompareAdv
 GearScout.lua

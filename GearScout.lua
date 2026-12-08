@@ -114,6 +114,13 @@ local SLOTS = {
   ["Off Hand"]="OH", ["Held In Off-hand"]="OH",
 }
 
+-- On 1.12 clients a ranged weapon or relic shows its type on the LEFT of
+-- the slot line ("Wand", "Bow", "Libram") instead of "Ranged" / "Relic".
+local LEFT_TYPES = {
+  Wand = "Ranged", Bow = "Ranged", Gun = "Ranged", Crossbow = "Ranged", Thrown = "Thrown",
+  Libram = "Relic", Idol = "Relic", Totem = "Relic",
+}
+
 local BASE_STATS = { Strength="STR", Agility="AGI", Stamina="STA", Intellect="INT", Spirit="SPI" }
 
 -- First match wins, so more specific lines come first.
@@ -183,7 +190,11 @@ local function ReadTip()
     local rtext = right and right:IsShown() and right:GetText()
     if text then
       table.insert(info.lines, rtext and (text .. "  ||  " .. rtext) or text)
-      if not info.slotName and SLOTS[text] then
+      if not info.slotName and LEFT_TYPES[text] then
+        info.slotName = LEFT_TYPES[text]
+        info.kind = text
+        if IsRed(left) then info.unusable = true end
+      elseif not info.slotName and SLOTS[text] then
         info.slotName = text
         if IsRed(left) then info.unusable = true end
         if rtext then
@@ -414,6 +425,51 @@ local function CanEquip(p, info)
 end
 
 ---------------------------------------------------------------------------
+-- Equip Compare Adv (optional, by stealthzi, MIT licence)
+-- github.com/notforever-ship-it/EquipCompareAdv
+--
+-- When it is installed, GearScout scores items for the character that is
+-- logged in with its engine instead of its own flat weights. Equip Compare
+-- Adv knows your spec, stat caps (hit), enchants, dual wield and off-hand
+-- weapon damage, and gives a verdict (UPGRADE, SIDEGRADE...). Alts are
+-- still scored by GearScout: Equip Compare Adv only knows the character
+-- that is logged in.
+--
+-- These functions are not a published API, so every call is checked and
+-- wrapped in pcall; on any problem GearScout uses its own scoring.
+---------------------------------------------------------------------------
+local ecaFailed = false
+
+local function ECAReady()
+  if ecaFailed or (db and db.engine == "own") then return false end
+  local E = EquipCompareAdv
+  return type(E) == "table" and type(E.ParseTooltip) == "function"
+    and type(E.Compare) == "function" and E.char ~= nil and E.db ~= nil
+end
+
+-- Scores whatever is loaded in GearScoutTip. Returns gain, slot label,
+-- verdict text, verdict colour { r, g, b }, or nil if it can't.
+local function ECAScore()
+  if not ECAReady() then return nil end
+  local ok, gain, label, verdict, colour = pcall(function()
+    local item = EquipCompareAdv.ParseTooltip("GearScoutTip", tip:NumLines(), false)
+    if not item then return nil end
+    local comps = EquipCompareAdv.Compare(item)
+    local best = comps and (comps.best or comps[1])
+    if not best or type(best.diff) ~= "number" then return nil end
+    local v = best.verdict
+    return best.diff, best.label, v and v.text, v and { v.r, v.g, v.b }
+  end)
+  if not ok then
+    ecaFailed = true
+    AddLog("ERROR Equip Compare Adv scoring failed, using GearScout's own: " .. tostring(gain))
+    Print("Equip Compare Adv scoring failed; using GearScout's own scoring this session.")
+    return nil
+  end
+  return gain, label, verdict, colour
+end
+
+---------------------------------------------------------------------------
 -- Character snapshots (so alts can be scored from any character)
 ---------------------------------------------------------------------------
 local function SaveSnapshot(gear)
@@ -627,9 +683,16 @@ local function ProcessItem(i, p)
   entry = { name = name, link = link, itemString = itemString, texture = texture,
             price = buyout, listings = 1 }
   if info.slotName and CanEquip(p, info) then
-    local s = Score(info.stats, IsRangedSlot(info.slotName), p.weights)
-    local gain, label = Evaluate(info.slotName, s, p.eq, p.class)
-    entry.score = s
+    local gain, label, verdict
+    if p.isMe then gain, label, verdict = ECAScore() end
+    if gain then
+      entry.engine = "eca"
+      entry.verdict = verdict
+    else
+      local s = Score(info.stats, IsRangedSlot(info.slotName), p.weights)
+      gain, label = Evaluate(info.slotName, s, p.eq, p.class)
+      entry.score = s
+    end
     entry.gain = gain
     entry.slot = label
   end
@@ -835,7 +898,11 @@ for i = 1, ROWS do
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetHyperlink(e.itemString)
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine(string.format("Score %.1f  (+%.1f over equipped)", e.score, e.gain), 0.2, 1, 0.6)
+    if e.engine == "eca" then
+      GameTooltip:AddLine(string.format("%s  (+%.1f points, Equip Compare Adv)", e.verdict or "Upgrade", e.gain), 0.2, 1, 0.6)
+    else
+      GameTooltip:AddLine(string.format("Score %.1f  (+%.1f over equipped)", e.score or 0, e.gain), 0.2, 1, 0.6)
+    end
     GameTooltip:AddLine(e.listings .. " listing(s), cheapest " .. Money(e.price), 1, 1, 1)
     GameTooltip:AddLine("Click: search it in the AH.  Shift-click: link in chat.", 0.6, 0.6, 0.6)
     GameTooltip:Show()
@@ -904,7 +971,9 @@ local function AppendComparison(tooltip, loadIntoTip, link)
   if not info.slotName then return end -- not equippable gear
 
   local added = false
-  if info.unusable then
+  if ECAReady() then
+    -- Equip Compare Adv already shows its panel for you; add only the alts.
+  elseif info.unusable then
     tooltip:AddLine("GearScout: you can't use this", 0.6, 0.6, 0.6)
     added = true
   else
@@ -1116,6 +1185,7 @@ local function ShowHelp()
   Print("/gsc yield SECONDS  - quiet time needed after another addon searches (now " .. db.yieldTime .. ")")
   Print("/gsc maxping MS  - pause scanning above this latency (now " .. db.maxLatency .. ")")
   Print("/gsc tooltip | alttips | autoshow  - toggles")
+  Print("/gsc engine [eca|own]  - who scores items for you (Equip Compare Adv if installed)")
   Print("/gsc debug  - toggle debug log;  /gsc log  - show it;  /gsc clearlog")
   Print("/gsc dump  - save the last hovered item's tooltip text for bug reports")
 end
@@ -1215,6 +1285,17 @@ SlashCmdList["GEARSCOUT"] = function(msg)
   elseif cmd == "autoshow" then
     db.autoShow = not db.autoShow
     Print("Auto-show with Auction House: " .. (db.autoShow and "on" or "off"))
+  elseif cmd == "engine" then
+    if rest == "own" then db.engine = "own" elseif rest == "eca" then db.engine = nil; ecaFailed = false end
+    local E = EquipCompareAdv
+    if type(E) ~= "table" then
+      Print("Scoring: GearScout's own. Equip Compare Adv is not installed.")
+    elseif ECAReady() then
+      Print("Scoring for you: Equip Compare Adv " .. (E.VERSION or "?") .. ". Alts: GearScout. (/gsc engine own to switch)")
+    else
+      Print("Scoring: GearScout's own" .. (ecaFailed and " (Equip Compare Adv failed this session)" or "") ..
+            ". /gsc engine eca to use Equip Compare Adv.")
+    end
   elseif cmd == "tooltip" then
     db.tooltip = not db.tooltip
     Print("Upgrade lines on item tooltips: " .. (db.tooltip and "on" or "off"))

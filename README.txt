@@ -1,4 +1,4 @@
-GearScout 1.3 - Auction House upgrade finder for the 1.12 client (OctoWoW)
+GearScout 1.4 - Auction House upgrade finder for the 1.12 client (OctoWoW)
 
 INSTALL
   Launcher: paste https://github.com/SEE114sudo/GearScout
@@ -12,6 +12,18 @@ USE
   - Open the AH (Blizzard, Aegis or aux) and click "Scan AH".
   - "For: you" button cycles the scan target through your alts.
   - /gsc help  for all commands.
+
+WORKS WITH EQUIP COMPARE ADV (recommended, optional)
+  Equip Compare Adv by stealthzi: https://github.com/notforever-ship-it/EquipCompareAdv
+  Install it the same way (paste that link into the launcher). When it is
+  installed, GearScout uses it to score items for the character you are
+  logged in on: your spec, hit caps, enchants, dual wield, and its verdict
+  (BIG UPGRADE, SIDEGRADE...). Set your spec and weights with /eca.
+  GearScout still scores alts itself, with /gsc weights.
+  /gsc engine        - shows which scoring is in use
+  /gsc engine own    - use GearScout's own scoring instead
+  If Equip Compare Adv ever errors, GearScout switches to its own scoring
+  for the rest of the session and notes it in the debug log.
 
 ALTS
   Log in once on each alt with GearScout enabled. It remembers that
@@ -46,3 +58,4 @@ REPORTING A PROBLEM
 OFFLINE TESTS (optional, any Lua 5.0 or 5.1)
   cd GearScout
   lua tests/run_tests.lua
+  lua tests/run_eca_tests.lua   (needs EquipCompareAdv next to GearScout)
